@@ -340,6 +340,9 @@ class TestSearchSerper:
 
         # 25 results / 10 per page = 3 pages
         assert mock_fetch.call_count == 3
+        sessions = [call.kwargs["session"] for call in mock_fetch.call_args_list]
+        assert sessions
+        assert all(session is sessions[0] for session in sessions)
 
     @pytest.mark.asyncio
     async def test_aggregates_results_from_pages(self, paper_search_tool):
