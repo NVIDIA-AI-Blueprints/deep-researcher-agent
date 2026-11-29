@@ -250,6 +250,7 @@ class PaperSearchTool:
         offset: int,
         start_year: str | None,
         end_year: str | None,
+        session: aiohttp.ClientSession | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "q": query,
@@ -267,8 +268,18 @@ class PaperSearchTool:
             "Content-Type": "application/json",
         }
 
-        async with aiohttp.ClientSession() as session:
+        if session is not None:
             async with session.post(
+                SERPER_API_URL,
+                json=payload,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=self.timeout),
+            ) as response:
+                if response.status != 200:
+                    raise RuntimeError(f"Serper API error: HTTP {response.status}")
+                return await response.json()
+        async with aiohttp.ClientSession() as owned_session:
+            async with owned_session.post(
                 SERPER_API_URL,
                 json=payload,
                 headers=headers,
@@ -297,23 +308,25 @@ class PaperSearchTool:
         page_size = 10  # Serper default/typical
         total_pages = math.ceil(limit / page_size)
 
-        tasks = []
-        for page in range(total_pages):
-            current_limit = min(page_size, limit - (page * page_size))
-            if current_limit <= 0:
-                break
+        async with aiohttp.ClientSession() as session:
+            tasks = []
+            for page in range(total_pages):
+                current_limit = min(page_size, limit - (page * page_size))
+                if current_limit <= 0:
+                    break
 
-            tasks.append(
-                self._fetch_serper_page(
-                    query,
-                    current_limit,
-                    page * page_size,
-                    start_year,
-                    end_year,
+                tasks.append(
+                    self._fetch_serper_page(
+                        query,
+                        current_limit,
+                        page * page_size,
+                        start_year,
+                        end_year,
+                        session=session,
+                    )
                 )
-            )
 
-        page_results = await asyncio.gather(*tasks)
+            page_results = await asyncio.gather(*tasks)
 
         all_papers = []
         for result in page_results:
@@ -330,6 +343,7 @@ class PaperSearchTool:
         offset: int,
         start_year: str | None,
         end_year: str | None,
+        session: aiohttp.ClientSession | None = None,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "engine": "google_scholar",
@@ -344,8 +358,17 @@ class PaperSearchTool:
         if end_year:
             params["as_yhi"] = end_year
 
-        async with aiohttp.ClientSession() as session:
+        if session is not None:
             async with session.get(
+                SERPAPI_API_URL,
+                params=params,
+                timeout=aiohttp.ClientTimeout(total=self.timeout),
+            ) as response:
+                if response.status != 200:
+                    raise RuntimeError(f"SerpAPI error: HTTP {response.status}")
+                return await response.json()
+        async with aiohttp.ClientSession() as owned_session:
+            async with owned_session.get(
                 SERPAPI_API_URL,
                 params=params,
                 timeout=aiohttp.ClientTimeout(total=self.timeout),
@@ -366,22 +389,24 @@ class PaperSearchTool:
         page_size = 10
         total_pages = math.ceil(limit / page_size)
 
-        tasks = []
-        for page in range(total_pages):
-            current_limit = min(page_size, limit - (page * page_size))
-            if current_limit <= 0:
-                break
-            tasks.append(
-                self._fetch_serpapi_page(
-                    query,
-                    current_limit,
-                    page * page_size,
-                    start_year,
-                    end_year,
+        async with aiohttp.ClientSession() as session:
+            tasks = []
+            for page in range(total_pages):
+                current_limit = min(page_size, limit - (page * page_size))
+                if current_limit <= 0:
+                    break
+                tasks.append(
+                    self._fetch_serpapi_page(
+                        query,
+                        current_limit,
+                        page * page_size,
+                        start_year,
+                        end_year,
+                        session=session,
+                    )
                 )
-            )
 
-        page_results = await asyncio.gather(*tasks)
+            page_results = await asyncio.gather(*tasks)
         raw = []
         for result in page_results:
             raw.extend(result.get("organic_results", []))
@@ -415,6 +440,7 @@ class PaperSearchTool:
         page: int,
         start_year: str | None,
         end_year: str | None,
+        session: aiohttp.ClientSession | None = None,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "engine": "google_scholar",
@@ -429,8 +455,17 @@ class PaperSearchTool:
         if end_year:
             params["as_yhi"] = end_year
 
-        async with aiohttp.ClientSession() as session:
+        if session is not None:
             async with session.get(
+                SEARCHAPI_API_URL,
+                params=params,
+                timeout=aiohttp.ClientTimeout(total=self.timeout),
+            ) as response:
+                if response.status != 200:
+                    raise RuntimeError(f"SearchAPI error: HTTP {response.status}")
+                return await response.json()
+        async with aiohttp.ClientSession() as owned_session:
+            async with owned_session.get(
                 SEARCHAPI_API_URL,
                 params=params,
                 timeout=aiohttp.ClientTimeout(total=self.timeout),
@@ -451,23 +486,25 @@ class PaperSearchTool:
         page_size = 10
         total_pages = math.ceil(limit / page_size)
 
-        tasks = []
-        for page_idx in range(total_pages):
-            current_limit = min(page_size, limit - (page_idx * page_size))
-            if current_limit <= 0:
-                break
-            # SearchAPI pages are 1-based
-            tasks.append(
-                self._fetch_searchapi_page(
-                    query,
-                    current_limit,
-                    page_idx + 1,
-                    start_year,
-                    end_year,
+        async with aiohttp.ClientSession() as session:
+            tasks = []
+            for page_idx in range(total_pages):
+                current_limit = min(page_size, limit - (page_idx * page_size))
+                if current_limit <= 0:
+                    break
+                # SearchAPI pages are 1-based
+                tasks.append(
+                    self._fetch_searchapi_page(
+                        query,
+                        current_limit,
+                        page_idx + 1,
+                        start_year,
+                        end_year,
+                        session=session,
+                    )
                 )
-            )
 
-        page_results = await asyncio.gather(*tasks)
+            page_results = await asyncio.gather(*tasks)
         raw = []
         for result in page_results:
             raw.extend(result.get("organic_results", []))
