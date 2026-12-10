@@ -15,14 +15,21 @@
 
 """Structured response contracts for deep researcher planning, research, and synthesis."""
 
+import json
+import types
 from typing import Annotated
+from typing import Any
 from typing import ClassVar
 from typing import Literal
+from typing import Union
+from typing import get_args
+from typing import get_origin
 
 from pydantic import BaseModel
 from pydantic import ConfigDict
 from pydantic import Field
 from pydantic import StringConstraints
+from pydantic import model_validator
 
 from ..resource_limits import DEFAULT_MAX_RESEARCH_QUERIES
 
@@ -32,10 +39,55 @@ ToolName = Annotated[str, StringConstraints(min_length=1, max_length=256)]
 ComponentId = Annotated[str, StringConstraints(min_length=1, max_length=256)]
 
 
+def _accepts_str(annotation: Any) -> bool:
+    """Return whether a field annotation can legitimately hold a plain string."""
+    if annotation is Any or (isinstance(annotation, type) and issubclass(annotation, str)):
+        return True
+    origin = get_origin(annotation)
+    if origin is Annotated:
+        return _accepts_str(get_args(annotation)[0])
+    if origin is Literal:
+        return any(isinstance(value, str) for value in get_args(annotation))
+    if origin is Union or origin is types.UnionType:
+        return any(_accepts_str(arg) for arg in get_args(annotation))
+    return False
+
+
 class _StrictContract(BaseModel):
     """Base model for structured response schemas."""
 
     model_config: ClassVar[ConfigDict] = {"extra": "forbid"}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _decode_stringified_json(cls, data: Any) -> Any:
+        """Decode nested objects or arrays that an endpoint serialized as JSON strings.
+
+        Some OpenAI-compatible endpoints return nested tool-call arguments as JSON text.
+        Strict validation then rejects them, and the structured-output retry resends the
+        same payload. Only fields that cannot hold a string are decoded, so free text that
+        happens to start with ``{`` or ``[`` is untouched. The decoded value still goes
+        through normal validation, and undecodable text is left for pydantic to reject.
+        """
+        if not isinstance(data, dict):
+            return data
+        decoded: dict[str, Any] | None = None
+        for name, field in cls.model_fields.items():
+            key = field.alias or name
+            value = data.get(key)
+            if not isinstance(value, str) or _accepts_str(field.annotation):
+                continue
+            text = value.strip()
+            if not text.startswith(("{", "[")):
+                continue
+            try:
+                parsed = json.loads(text)
+            except (ValueError, RecursionError):
+                continue
+            if decoded is None:
+                decoded = dict(data)
+            decoded[key] = parsed
+        return data if decoded is None else decoded
 
 
 class TaskAnalysis(_StrictContract):
